@@ -1,0 +1,151 @@
+%{
+	#include <iostream>
+	#include <stdio.h>
+	#include "data.hpp"
+	#define YYSTYPE Node*
+	#include "hw3_output.hpp"
+	#define YYINITDEPTH 5000
+	using namespace std;
+	extern int yylineno;
+	
+	int yylex();
+	void yyerror(const char*);
+%}
+
+/* Order Not Important */
+%token VOID
+%token INT
+%token BYTE
+%token B
+%token BOOL
+%token TRUE
+%token FALSE
+%token RETURN
+%token IF
+%token WHILE
+%token BREAK
+%token CONTINUE
+%token SC
+%token COMMA
+%token NUM
+%token ID
+%token STRING
+
+/* Assign */
+%right ASSIGN
+
+/* Binary Logical Operators */
+%left OR
+%left AND
+
+/* Relational Operators */
+%left EQUAL
+%nonassoc RELAT
+
+/* Binary Arithmetic Operators */
+%left ADD SUB
+%left MUL DIV
+
+/* Unary Logical Operators */
+%right NOT
+
+/* Brackets */
+%left LPAREN
+%left RPAREN
+%left LBRACE
+%left RBRACE
+
+%nonassoc ELSE
+
+%%
+
+Program:		{ print_functions(); } Funcs {find_main(); print_global();}
+;
+Funcs:			/*epsilon*/ {}
+				| FuncsDecl Funcs {}
+;
+FuncsDecl:		RetType ID { start_function(yylineno, $1->type, $2->id); } LPAREN Formals { now_function(); } RPAREN LBRACE Statements M RBRACE { end_function($9, $10); }
+;
+RetType:		Type { $$ = new_node($1->type); }
+				| VOID  { $$ = new_node(__TypeVoid); }
+;
+Formals:		/*epsilon*/  {}
+				| FormalsList  {}
+;
+FormalsList:	FormalDecl  {}
+				| FormalDecl COMMA FormalsList  {}
+;
+FormalDecl:		Type ID  { read_argument(yylineno, $2->id, $1->type); }
+;
+Statements:		Statement  { $$ = new_node(__TypeUndefined); code_for_statement($$, $1); }
+				| Statements M Statement  { $$ = new_node(__TypeUndefined); code_for_statement($$, $2, $1, $3); }
+;
+Statement:		LBRACE { start_block(); } Statements RBRACE  { $$ = new_node(__TypeUndefined); end_block($$, $3); }
+				| Type ID SC  { $$ = new_node(__TypeUndefined); insert(yylineno, $2->id, $1->type); }
+				| Type ID ASSIGN Exp SC  { $$ = new_node(__TypeUndefined); insert_and_assign(yylineno, $2->id, $1->type, $4);
+				                          /* if($1->type == __TypeInt || $1->type == __TypeByte) generateAssignIntByte($2, $4); */ }
+				| ID ASSIGN Exp SC  { $$ = new_node(__TypeUndefined); assign(yylineno, $$, $1, $3);
+				                      /* if($3->type == __TypeInt || $3->type == __TypeByte) generateAssignIntByte($1, $3); */ }
+				| Call SC  {}
+				| RETURN SC  { do_return(yylineno); }
+				| RETURN Exp SC  { do_return(yylineno, $2); }
+				| IfExp RPAREN Statement  { $$ = new_node(__TypeUndefined); end_condition($$, $1, $3); }
+				| IfExp RPAREN Statement ELSE ElseExpIf N M Statement  { $$ = new_node(__TypeUndefined); end_condition($$, $1, $6, $7, $3, $8); }
+				| WhileLoop RPAREN Statement N  { $$ = new_node(__TypeUndefined); end_loop($$, $1, $4, $3); }
+				| WhileLoop RPAREN Statement N ELSE ElseExpWhile M Statement  { $$ = new_node(__TypeUndefined); end_loop($$, $1, $7, $4, $3, $8); }
+				| BREAK SC  { $$ = new_node(__TypeUndefined); do_break(yylineno, $$); }
+				| CONTINUE SC  { $$ = new_node(__TypeUndefined); do_continue(yylineno, $$); }
+;
+IfExp:			IF LPAREN Exp M  { $$ = new_node(__TypeUndefined); start_condition(yylineno, $$, $3, $4); }
+;
+ElseExpIf:      { end_condition(); start_block();}
+;
+WhileLoop:		WHILE LPAREN M Exp M  { $$ = new_node(__TypeUndefined); start_loop(yylineno, $$, $4, $3, $5); }
+;
+ElseExpWhile:   { end_loop(); start_block();}
+;
+Call:			StartCall LPAREN ExpList RPAREN  { $$ = end_call(yylineno); }
+				| StartCall LPAREN RPAREN  { $$ = end_call(yylineno); }
+;
+StartCall:		ID { start_call(yylineno, $1->id); }
+;
+ExpList: 		Exp  { read_call_argument($1); }
+				| Exp { read_call_argument($1); } COMMA ExpList  {}
+;
+Type:			INT  { $$ = new_node(__TypeInt); }
+				| BYTE  { $$ = new_node(__TypeByte); }
+				| BOOL  { $$ = new_node(__TypeBool); }
+;
+Exp:			ID  { $$ = new_id(yylineno, $1->id); expId($$, $1); }
+				| Call  { $$ = new_node($1->type); code_for_call($$, $1); }
+				| NUM  { $$ = new_node(__TypeInt); generateNewAbsolute($$, $1, 1); }
+				| NUM B  { $$ = new_node(yylineno, __TypeByte, $1->num); generateNewAbsolute($$, $1, 0); }
+				| STRING  { $$ = new_node(__TypeString); code_for_string($1); }
+				| TRUE  { $$ = new_node(__TypeBool); code_for_true($$); }
+				| FALSE  { $$ = new_node(__TypeBool); code_for_false($$); }
+				| Exp OR M Exp  { $$ = new_bool(yylineno, $1->type, $4->type); code_for_or($$, $3, $1, $4); }
+				| Exp AND M Exp  { $$ = new_bool(yylineno, $1->type, $4->type); code_for_and($$, $3, $1, $4); }
+				| Exp EQUAL Exp  { $$ = new_relop(yylineno, $1, $3, $2); }
+				| Exp RELAT Exp  { $$ = new_relop(yylineno, $1, $3, $2); }
+				| Exp ADD Exp  { $$ = new_num(yylineno, $1->type, $3->type); generateArithmeticOperation(0, $$, $1, $3); }
+				| Exp SUB Exp  { $$ = new_num(yylineno, $1->type, $3->type); generateArithmeticOperation(1, $$, $1, $3); }
+				| Exp MUL Exp  { $$ = new_num(yylineno, $1->type, $3->type); generateArithmeticOperation(2, $$, $1, $3); }
+				| Exp DIV Exp  { $$ = new_num(yylineno, $1->type, $3->type); generateArithmeticOperation(3, $$, $1, $3); }
+				| NOT Exp  { $$ = new_bool(yylineno, $2->type); code_for_not($$, $2); }
+				| LPAREN Exp RPAREN  { $$ = $2; /* passThroughParentheses($$, $2); */ }
+;
+M:				/*epsilon*/  { $$ = new_m(); }
+N:				/*epsilon*/  { $$ = new_n(); }
+
+%%
+
+void yyerror(const char*) {
+	output::errorSyn(yylineno);
+	exit(0);
+}
+
+int main() {
+	int res = yyparse();
+	print_buffer();
+	return res;
+}
